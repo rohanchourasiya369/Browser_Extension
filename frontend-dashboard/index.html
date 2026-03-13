@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>PromptGuard Dashboard</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0f1e;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100vh;
+    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #0a0f1e; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+const API = "http://localhost:8080";
+
+// ─── Stat Card ──────────────────────────────────────────────
+function StatCard({ label, value, color, icon, sub }) {
+  return (
+    <div style={{
+      background: "#111827", border: `1px solid ${color}33`,
+      borderRadius: 14, padding: "20px 22px",
+      borderTop: `3px solid ${color}`
+    }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+        <div>
+          <div style={{ fontSize:11, color:"#64748b", fontWeight:700, letterSpacing:2, textTransform:"uppercase", marginBottom:8 }}>{label}</div>
+          <div style={{ fontSize:36, fontWeight:900, color, lineHeight:1 }}>{value ?? "—"}</div>
+          {sub && <div style={{ fontSize:11, color:"#475569", marginTop:6 }}>{sub}</div>}
+        </div>
+        <div style={{ fontSize:32, opacity:0.6 }}>{icon}</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Bar Chart ───────────────────────────────────────────────
+function BarChart({ data, colorKey }) {
+  const colors = { BLOCK:"#ef4444", REDACT:"#a78bfa", ALERT:"#f59e0b", ALLOW:"#34d399",
+                   SECRET:"#ef4444", PII:"#f59e0b", SOURCE_CODE:"#60a5fa", KEYWORD:"#a78bfa", NONE:"#475569" };
+  if (!data || !data.length) return <div style={{ color:"#475569", textAlign:"center", padding:20 }}>No data yet</div>;
+  const max = Math.max(...data.map(d => Number(d.count || d[1] || 0)));
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+      {data.map((d, i) => {
+        const key   = d[colorKey] || d.tool || d.riskType || d[0] || "item";
+        const count = Number(d.count || d[1] || 0);
+        const pct   = max > 0 ? (count / max) * 100 : 0;
+        const col   = colors[key] || "#818cf8";
+        return (
+          <div key={i}>
+            <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}>
+              <span style={{ color:"#94a3b8" }}>{key}</span>
+              <span style={{ color: col, fontWeight:700 }}>{count}</span>
+            </div>
+            <div style={{ background:"#1e293b", borderRadius:4, height:8, overflow:"hidden" }}>
+              <div style={{ width:`${pct}%`, background:col, height:"100%", borderRadius:4, transition:"width 0.6s ease" }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Recent Logs Table ────────────────────────────────────────
+function LogTable({ logs }) {
+  if (!logs || !logs.length) return <div style={{ color:"#475569", textAlign:"center", padding:20 }}>No logs yet. Send some prompts!</div>;
+
+  const actionColor = { BLOCK:"#ef4444", REDACT:"#a78bfa", ALERT:"#f59e0b", ALLOW:"#34d399" };
+  const riskColor   = { CRITICAL:"#ef4444", HIGH:"#f97316", MEDIUM:"#eab308", LOW:"#34d399", NONE:"#475569" };
+
+  return (
+    <div style={{ overflowX:"auto" }}>
+      <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
+        <thead>
+          <tr style={{ borderBottom:"1px solid #1e293b" }}>
+            {["User","Tool","Risk","Score","Action","Reason","Time"].map(h => (
+              <th key={h} style={{ padding:"8px 12px", textAlign:"left", color:"#64748b", fontWeight:700, fontSize:10, letterSpacing:1, textTransform:"uppercase" }}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {logs.map((log, i) => (
+            <tr key={i} style={{ borderBottom:"1px solid #111827" }}>
+              <td style={{ padding:"10px 12px", color:"#94a3b8" }}>{log.userId}</td>
+              <td style={{ padding:"10px 12px", color:"#60a5fa" }}>{log.tool}</td>
+              <td style={{ padding:"10px 12px" }}>
+                <span style={{ color: riskColor[log.riskLevel] || "#818cf8", fontWeight:700, fontSize:11 }}>
+                  {log.highestRiskType}
+                </span>
+              </td>
+              <td style={{ padding:"10px 12px", color:"#94a3b8", fontWeight:700 }}>{log.riskScore}</td>
+              <td style={{ padding:"10px 12px" }}>
+                <span style={{
+                  background: `${actionColor[log.action]}22`,
+                  color: actionColor[log.action] || "#818cf8",
+                  border: `1px solid ${actionColor[log.action]}44`,
+                  padding:"2px 10px", borderRadius:20, fontSize:11, fontWeight:700
+                }}>{log.action}</span>
+              </td>
+              <td style={{ padding:"10px 12px", color:"#64748b", maxWidth:200, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{log.actionReason}</td>
+              <td style={{ padding:"10px 12px", color:"#475569", whiteSpace:"nowrap" }}>
+                {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ─── Test Panel ───────────────────────────────────────────────
+function TestPanel({ onResult }) {
+  const [prompt, setPrompt] = useState("");
+  const [userId, setUserId] = useState("demo-user");
+  const [tool,   setTool]   = useState("ChatGPT");
+  const [loading, setLoading] = useState(false);
+  const [result,  setResult]  = useState(null);
+
+  const actionColors = { BLOCK:"#ef4444", REDACT:"#a78bfa", ALERT:"#f59e0b", ALLOW:"#34d399" };
+
+  async function runTest() {
+    if (!prompt.trim()) return;
+    setLoading(true); setResult(null);
+    try {
+      const res = await fetch(`${API}/api/v1/prompts`, {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ userId, tool, prompt, timestamp: new Date().toISOString().slice(0,19) })
+      });
+      const data = await res.json();
+      setResult(data);
+      onResult && onResult();
+    } catch(e) {
+      setResult({ action:"ERROR", reason:"Cannot connect to backend. Is Spring Boot running on port 8080?" });
+    }
+    setLoading(false);
+  }
+
+  const samples = [
+    { label:"🔐 Password", text:'Fix my DB: jdbc:mysql://localhost/prod?user=admin&password=SuperSecret123' },
+    { label:"👤 Email/PII", text:'Send invoice to rahul.sharma@company.com, phone: +91 9876543210' },
+    { label:"💻 Java Code", text:'public class PaymentService {\n  @Autowired\n  private PaymentRepository repo;\n  public void process() { repo.save(new Payment()); }\n}' },
+    { label:"✅ Safe", text:'How do I sort a list in Python?' },
+  ];
+
+  return (
+    <div style={{ background:"#111827", border:"1px solid #1e293b", borderRadius:14, padding:24 }}>
+      <div style={{ fontSize:10, color:"#64748b", fontWeight:700, letterSpacing:2, textTransform:"uppercase", marginBottom:16 }}>
+        🧪 Live Prompt Tester
+      </div>
+
+      {/* Sample prompts */}
+      <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginBottom:14 }}>
+        {samples.map((s, i) => (
+          <button key={i} onClick={() => setPrompt(s.text)} style={{
+            background:"#1e293b", border:"1px solid #334155", color:"#94a3b8",
+            padding:"5px 12px", borderRadius:20, fontSize:11, cursor:"pointer"
+          }}>{s.label}</button>
+        ))}
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:12 }}>
+        <div>
+          <label style={{ fontSize:11, color:"#64748b", display:"block", marginBottom:4 }}>User ID</label>
+          <input value={userId} onChange={e => setUserId(e.target.value)}
+            style={{ width:"100%", background:"#1e293b", border:"1px solid #334155", color:"#e2e8f0",
+                     borderRadius:8, padding:"8px 12px", fontSize:13, outline:"none" }} />
+        </div>
+        <div>
+          <label style={{ fontSize:11, color:"#64748b", display:"block", marginBottom:4 }}>AI Tool</label>
+          <select value={tool} onChange={e => setTool(e.target.value)}
+            style={{ width:"100%", background:"#1e293b", border:"1px solid #334155", color:"#e2e8f0",
+                     borderRadius:8, padding:"8px 12px", fontSize:13, outline:"none" }}>
+            {["ChatGPT","Gemini","Copilot","Claude","Other"].map(t => <option key={t}>{t}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <textarea value={prompt} onChange={e => setPrompt(e.target.value)}
+        placeholder="Type a prompt to test detection..."
+        style={{ width:"100%", background:"#1e293b", border:"1px solid #334155", color:"#e2e8f0",
+                 borderRadius:10, padding:"12px 14px", fontSize:13, minHeight:90, resize:"vertical",
+                 fontFamily:"inherit", outline:"none" }} />
+
+      <button onClick={runTest} disabled={loading || !prompt.trim()} style={{
+        marginTop:10, width:"100%", padding:"12px",
+        background: loading ? "#1e293b" : "linear-gradient(135deg,#4f46e5,#7c3aed)",
+        border:"none", borderRadius:10, color:"white", fontSize:14, fontWeight:700, cursor:"pointer"
+      }}>
+        {loading ? "Checking..." : "▶ Check Prompt"}
+      </button>
+
+      {result && (
+        <div style={{
+          marginTop:14, background:"#0a0f1e", borderRadius:10, padding:14,
+          border: `1px solid ${actionColors[result.action] || "#334155"}55`
+        }}>
+          <div style={{ display:"flex", gap:8, alignItems:"center", marginBottom:8 }}>
+            <span style={{ fontSize:20 }}>
+              {{ BLOCK:"🚫", REDACT:"✏️", ALERT:"⚠️", ALLOW:"✅", ERROR:"❌" }[result.action] || "❓"}
+            </span>
+            <span style={{ fontSize:18, fontWeight:900, color: actionColors[result.action] || "#f87171" }}>
+              {result.action}
+            </span>
+            {result.riskScore !== undefined && (
+              <span style={{ marginLeft:"auto", fontSize:11, color:"#64748b" }}>
+                Score: <b style={{ color:"#94a3b8" }}>{result.riskScore}/100</b> · {result.riskLevel} · {result.processingTimeMs}ms
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize:13, color:"#94a3b8" }}>{result.reason}</div>
+          {result.action === "REDACT" && result.redactedPrompt && result.redactedPrompt !== prompt && (
+            <div style={{ marginTop:10 }}>
+              <div style={{ fontSize:10, color:"#a78bfa", fontWeight:700, marginBottom:4 }}>REDACTED PROMPT:</div>
+              <div style={{ background:"#111827", borderRadius:8, padding:10, fontSize:12, color:"#7dd3fc",
+                           fontFamily:"monospace", wordBreak:"break-all" }}>{result.redactedPrompt}</div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Main Dashboard ───────────────────────────────────────────
+function Dashboard() {
+  const [summary,   setSummary]   = useState(null);
+  const [toolUsage, setToolUsage] = useState([]);
+  const [riskBreak, setRiskBreak] = useState([]);
+  const [logs,      setLogs]      = useState([]);
+  const [loading,   setLoading]   = useState(true);
+  const [error,     setError]     = useState(null);
+  const [activeTab, setActiveTab] = useState("overview");
+
+  const fetchAll = useCallback(async () => {
+    try {
+      const [s, t, r, l] = await Promise.all([
+        fetch(`${API}/api/analytics/risk-summary`).then(r => r.json()),
+        fetch(`${API}/api/analytics/tool-usage`).then(r => r.json()),
+        fetch(`${API}/api/analytics/risk-breakdown`).then(r => r.json()),
+        fetch(`${API}/api/analytics/recent-logs`).then(r => r.json()),
+      ]);
+      setSummary(s); setToolUsage(t); setRiskBreak(r); setLogs(l);
+      setError(null);
+    } catch(e) {
+      setError("Cannot connect to backend at " + API + ". Start Spring Boot first.");
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  const tabs = ["overview", "test", "logs"];
+
+  return (
+    <div style={{ minHeight:"100vh" }}>
+      {/* Header */}
+      <div style={{
+        background:"#080d1a", borderBottom:"1px solid #1e293b",
+        padding:"14px 28px", display:"flex", alignItems:"center", gap:14, position:"sticky", top:0, zIndex:100
+      }}>
+        <span style={{ fontSize:26 }}>🛡️</span>
+        <div>
+          <div style={{ fontWeight:900, fontSize:18, color:"#fff" }}>PromptGuard</div>
+          <div style={{ fontSize:11, color:"#475569" }}>Enterprise AI Firewall Dashboard</div>
+        </div>
+        <div style={{ marginLeft:"auto", display:"flex", gap:8 }}>
+          {tabs.map(t => (
+            <button key={t} onClick={() => setActiveTab(t)} style={{
+              background: activeTab===t ? "#1e293b" : "transparent",
+              border: activeTab===t ? "1px solid #334155" : "1px solid transparent",
+              color: activeTab===t ? "#e2e8f0" : "#64748b",
+              padding:"6px 16px", borderRadius:8, cursor:"pointer", fontSize:12, fontWeight:600,
+              textTransform:"capitalize"
+            }}>{t}</button>
+          ))}
+          <button onClick={fetchAll} style={{
+            background:"#1e293b", border:"1px solid #334155", color:"#94a3b8",
+            padding:"6px 14px", borderRadius:8, cursor:"pointer", fontSize:12
+          }}>↻ Refresh</button>
+        </div>
+      </div>
+
+      <div style={{ padding:"28px" }}>
+        {error && (
+          <div style={{ background:"#1c0a0a", border:"1px solid #ef444455", borderRadius:12, padding:16, marginBottom:20, color:"#f87171", fontSize:13 }}>
+            ⚠️ {error}
+          </div>
+        )}
+
+        {/* OVERVIEW TAB */}
+        {activeTab === "overview" && (
+          <>
+            {/* Stats */}
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:16, marginBottom:24 }}>
+              <StatCard label="Total Prompts"   value={summary?.totalPrompts}   color="#818cf8" icon="📊" />
+              <StatCard label="Blocked"         value={summary?.blockedPrompts}  color="#ef4444" icon="🚫" sub={`Block rate: ${summary?.blockRate || "0%"}`} />
+              <StatCard label="Redacted"        value={summary?.redactedPrompts} color="#a78bfa" icon="✏️" />
+              <StatCard label="Allowed"         value={summary?.allowedPrompts}  color="#34d399" icon="✅" />
+            </div>
+
+            {/* Charts */}
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
+              <div style={{ background:"#111827", border:"1px solid #1e293b", borderRadius:14, padding:22 }}>
+                <div style={{ fontSize:10, color:"#64748b", fontWeight:700, letterSpacing:2, textTransform:"uppercase", marginBottom:16 }}>
+                  🤖 Prompts by AI Tool
+                </div>
+                <BarChart data={toolUsage} colorKey="tool" />
+              </div>
+              <div style={{ background:"#111827", border:"1px solid #1e293b", borderRadius:14, padding:22 }}>
+                <div style={{ fontSize:10, color:"#64748b", fontWeight:700, letterSpacing:2, textTransform:"uppercase", marginBottom:16 }}>
+                  ⚠️ Risk Type Breakdown
+                </div>
+                <BarChart data={riskBreak} colorKey="riskType" />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TEST TAB */}
+        {activeTab === "test" && (
+          <TestPanel onResult={fetchAll} />
+        )}
+
+        {/* LOGS TAB */}
+        {activeTab === "logs" && (
+          <div style={{ background:"#111827", border:"1px solid #1e293b", borderRadius:14, padding:22 }}>
+            <div style={{ fontSize:10, color:"#64748b", fontWeight:700, letterSpacing:2, textTransform:"uppercase", marginBottom:16 }}>
+              📋 Recent Audit Logs (Last 20)
+            </div>
+            <LogTable logs={logs} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<Dashboard />);
+</script>
+</body>
+</html>
